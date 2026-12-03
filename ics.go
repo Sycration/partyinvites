@@ -56,7 +56,7 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if p.InviteMode != "public" {
+	if p.InviteMode != "public" && !s.sessions.check(r) {
 		g := s.resolveGuest(r)
 		if g == nil || g.party.ID != p.ID {
 			jsonErr(w, 403, "forbidden")

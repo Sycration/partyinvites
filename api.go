@@ -319,14 +319,17 @@ func (s *Server) resolveGuest(r *http.Request) *guestRef {
 	if p.InviteMode == "link" {
 		return nil
 	}
+	// plain links (e.g. the calendar download) cannot set headers, so the code is also accepted in the query
+	code := strings.TrimSpace(r.Header.Get("X-Party-Code"))
+	if code == "" {
+		code = strings.TrimSpace(r.URL.Query().Get("code"))
+	}
 	if p.InviteMode == "password" {
-		code := r.Header.Get("X-Party-Code")
 		if code == "" || !strings.EqualFold(code, p.Password) {
 			return nil
 		}
 	}
 	if p.InviteMode == "passcode" {
-		code := strings.TrimSpace(r.Header.Get("X-Party-Code"))
 		if code == "" {
 			return nil
 		}

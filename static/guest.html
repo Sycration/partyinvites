@@ -55,9 +55,9 @@ const TOKEN = "__PARTY_TOKEN__";
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = iso => new Date(iso).toLocaleString(undefined, {weekday:'long', year:'numeric', month:'long', day:'numeric', hour:'numeric', minute:'2-digit'});
-const qs = p => TOKEN ? p + 'token=' + TOKEN : p;
 const apiQS = () => TOKEN ? 'token=' + TOKEN : 'party=' + encodeURIComponent(DATA.slug);
-const apiHeaders = TOKEN ? {} : {'X-Party-Code': new URLSearchParams(location.search).get('code') || ''};
+const CODE = new URLSearchParams(location.search).get('code') || '';
+const apiHeaders = TOKEN ? {} : {'X-Party-Code': CODE};
 
 const isPartyDay = () => {
   const start = new Date(DATA.startsAt), now = new Date();
@@ -100,7 +100,7 @@ function render() {
       `</ul></div>`;
   }
 
-  const calURL = qs(`/calendar/${DATA.slug}.ics`) + (location.search.startsWith('?code=') ? '&code=' + new URLSearchParams(location.search).get('code') : '');
+  const calURL = `/calendar/${DATA.slug}.ics?` + apiQS() + (!TOKEN && CODE ? '&code=' + encodeURIComponent(CODE) : '');
   html += `<div class="actions">
     <a href="${calURL}"><button type="button" class="secondary">Add to calendar</button></a>
   </div>`;
