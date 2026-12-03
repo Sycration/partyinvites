@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -36,25 +37,35 @@ var imageExt = map[string]string{
 	"image/webp": ".webp", "image/avif": ".avif",
 }
 
+var errNotImage = errors.New("not a supported image")
+
+// persist saves the store and, on failure, sends an error response and returns false.
+func (s *Server) persist(w http.ResponseWriter) bool {
+	if err := s.store.save(); err != nil {
+		jsonErr(w, 500, "could not write to disk; the change will be lost when the server restarts")
+		return false
+	}
+	return true
+}
+
 func saveUpload(s *Store, fh multipart.File) (string, error) {
 	sniff := make([]byte, 512)
 	n, _ := io.ReadFull(fh, sniff)
 	ct := http.DetectContentType(sniff[:n])
 	ext, ok := imageExt[ct]
 	if !ok {
-		return "", fmt.Errorf("not a supported image (%s)", ct)
+		return "", fmt.Errorf("%w (%s)", errNotImage, ct)
 	}
 	name := randID(8) + ext
 	f, err := os.Create(filepath.Join(s.filesDir, name))
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	if _, err := f.Write(sniff[:n]); err != nil {
-		return "", err
+	_, err = f.Write(sniff[:n])
+	if err == nil {
+		_, err = io.Copy(f, fh)
 	}
-	_, err = io.Copy(f, fh)
-	return name, err
+	return name, errors.Join(err, f.Close())
 }
 
 func (s *Server) handleAPIAdmin(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +140,9 @@ func (s *Server) apiCreateParty(w http.ResponseWriter, r *http.Request) {
 	p.Slug = slug
 	s.prepareParty(&p)
 	s.store.parties = append(s.store.parties, &p)
-	s.store.save()
+	if !s.persist(w) {
+		return
+	}
 	slog.Info("party created", "id", p.ID, "slug", p.Slug, "title", p.Title, "mode", p.InviteMode)
 	jsonWrite(w, 200, p)
 }
@@ -235,6 +248,10 @@ func (s *Server) apiParty(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		np.ID = p.ID
 		np.Slug = p.Slug
+		if np.InviteMode == "public" || np.InviteMode == "password" {
+			// the list is not editable in these modes, and the submitted copy can be missing recent RSVPs
+			np.Invitees = p.Invitees
+		}
 		for i := range np.Invitees {
 			if old := p.inviteeByID(np.Invitees[i].ID); old != nil {
 				if np.Invitees[i].Token == "" {
@@ -246,7 +263,9 @@ func (s *Server) apiParty(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		s.prepareParty(&np)
 		*p = np
-		s.store.save()
+		if !s.persist(w) {
+			return
+		}
 		slog.Info("party updated", "id", p.ID, "slug", p.Slug)
 		jsonWrite(w, 200, p)
 	case http.MethodDelete:
@@ -256,7 +275,9 @@ func (s *Server) apiParty(w http.ResponseWriter, r *http.Request, id string) {
 				break
 			}
 		}
-		s.store.save()
+		if !s.persist(w) {
+			return
+		}
 		slog.Info("party deleted", "id", id, "slug", p.Slug, "title", p.Title)
 		jsonWrite(w, 200, map[string]bool{"ok": true})
 	default:
@@ -276,22 +297,28 @@ func (p *Party) inviteeByID(id string) *Invitee {
 func (s *Server) apiUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 20<<20)
 	if err := r.ParseMultipartForm(20 << 20); err != nil {
+		slog.Warn("upload rejected", "err", err)
 		jsonErr(w, 400, "invalid upload")
 		return
 	}
-	file, _, err := r.FormFile("file")
+	file, hdr, err := r.FormFile("file")
 	if err != nil {
 		jsonErr(w, 400, "missing file")
 		return
 	}
 	defer file.Close()
 	name, err := saveUpload(s.store, file)
-	if err != nil {
-		slog.Warn("upload rejected", "err", err)
+	if errors.Is(err, errNotImage) {
+		slog.Warn("upload rejected", "bytes", hdr.Size, "err", err)
 		jsonErr(w, 400, err.Error())
 		return
 	}
-	slog.Info("file uploaded", "file", name)
+	if err != nil {
+		slog.Error("upload write failed", "dir", s.store.filesDir, "bytes", hdr.Size, "uid", os.Getuid(), "err", err)
+		jsonErr(w, 500, "could not write the image to disk")
+		return
+	}
+	slog.Info("file uploaded", "path", filepath.Join(s.store.filesDir, name), "bytes", hdr.Size)
 	jsonWrite(w, 200, map[string]string{"file": name})
 }
 
@@ -390,7 +417,9 @@ func (s *Server) apiRSVP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	s.store.save()
+	if !s.persist(w) {
+		return
+	}
 	slog.Info("rsvp", "party", g.party.Slug, "name", name, "coming", body.Coming, "guests", body.Guests)
 	jsonWrite(w, 200, map[string]bool{"ok": true})
 }
@@ -424,8 +453,10 @@ func (s *Server) apiCheckIn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	g.invitee.CheckIns = append(g.invitee.CheckIns, now)
-	s.store.save()
 	s.hub.broadcast(g.invitee.Name)
+	if !s.persist(w) {
+		return
+	}
 	slog.Info("check-in", "party", g.party.Slug, "name", g.invitee.Name)
 	jsonWrite(w, 200, map[string]bool{"ok": true})
 }

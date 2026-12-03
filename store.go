@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -73,7 +75,9 @@ func loadConfig() (*Config, error) {
 	if line == "n" || line == "no" {
 		return nil, errors.New("config not written; exiting")
 	}
-	os.WriteFile(path, b, 0o600)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return nil, fmt.Errorf("config not written: %w", err)
+	}
 	fmt.Println("Config written.")
 	return c, nil
 }
@@ -204,6 +208,7 @@ type Party struct {
 }
 
 type Store struct {
+	saveMu   sync.Mutex // all saves use the same temporary file
 	parties  []*Party
 	path     string
 	filesDir string
@@ -217,16 +222,47 @@ func openStore(cfg *Config) (*Store, error) {
 	if err := os.MkdirAll(s.filesDir, 0o755); err != nil {
 		return nil, err
 	}
-	if b, err := os.ReadFile(s.path); err == nil {
+	b, err := os.ReadFile(s.path)
+	if err == nil {
 		if err := json.Unmarshal(b, &s.parties); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse %s: %w", s.path, err)
+		}
+	} else if !os.IsNotExist(err) {
+		// starting with an empty list here would cause the next save to replace the existing file
+		return nil, err
+	}
+	abs, _ := filepath.Abs(s.path)
+	slog.Info("party data loaded", "path", abs, "bytes", len(b), "parties", len(s.parties), "uid", os.Getuid())
+	for _, dir := range []string{cfg.DataDir, s.filesDir} {
+		if err := checkWritable(dir); err != nil {
+			slog.Error("directory is not writable", "dir", dir, "uid", os.Getuid(), "err", err)
 		}
 	}
 	return s, nil
 }
 
-func (s *Store) save() error {
-	b, err := json.MarshalIndent(s.parties, "", "  ")
+func checkWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".write-test-*")
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
+}
+
+func (s *Store) save() (err error) {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	t0 := time.Now()
+	var b []byte
+	defer func() {
+		if err != nil {
+			slog.Error("party data write failed", "path", s.path, "uid", os.Getuid(), "err", err)
+			return
+		}
+		slog.Info("party data written", "path", s.path, "bytes", len(b), "parties", len(s.parties), "ms", time.Since(t0).Milliseconds())
+	}()
+	b, err = json.MarshalIndent(s.parties, "", "  ")
 	if err != nil {
 		return err
 	}
