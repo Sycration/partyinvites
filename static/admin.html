@@ -144,13 +144,18 @@ function notify(name) {
 function renderEditor(p) {
   const isNew = !p;
   const e = p ? JSON.parse(JSON.stringify(p)) : {
-    title:'', startsAt:new Date(Date.now()+7*864e5).toISOString().slice(0,16), endsAt:'',
+    title:'', startsAt:new Date(Date.now()+7*864e5).toISOString(), endsAt:'',
     location:'', generalLocation:'', description:'', headerImage:'', flyerImage:'',
     inviteMode:'public', password:'', maxAdditionalGuests:0, checkInEnabled:true,
     guestListPublic:true, locationPublic:true, colorScheme:'midnight', invitees:[]
   };
   const app = document.getElementById('editor');
-  const dtLocal = iso => (iso && !iso.startsWith('0001-')) ? new Date(iso).toISOString().slice(0,16) : '';
+  // datetime-local inputs use local wall-clock time, so the UTC offset is removed before formatting
+  const dtLocal = iso => {
+    if (!iso || iso.startsWith('0001-')) return '';
+    const d = new Date(iso);
+    return new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0,16);
+  };
   app.innerHTML = `<h1>${isNew ? 'New party' : 'Edit: ' + esc(p.title)}</h1>
   <div class="card">
     <label>Title</label><input id="e-title" value="${esc(e.title)}">
