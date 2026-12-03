@@ -109,6 +109,13 @@ func (s *Server) handleAPIPublic(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("admin login failed", "remote", r.RemoteAddr)
 			jsonErr(w, 401, "wrong password")
 		}
+	case "logout":
+		if r.Method != http.MethodPost {
+			jsonErr(w, 405, "method not allowed")
+			return
+		}
+		http.SetCookie(w, s.sessions.expiredCookie())
+		jsonWrite(w, 200, map[string]bool{"ok": true})
 	case "rsvp":
 		s.apiRSVP(w, r)
 	case "checkin":

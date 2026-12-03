@@ -110,7 +110,7 @@ function renderDash() {
     if (b.dataset.mode === 'link') alert('Unique links per invitee — copy them from the invitee list in the editor.');
     else window.open('/p/' + b.dataset.slug, '_blank');
   });
-  document.getElementById('logout').onclick = () => { document.cookie = 'session=; Max-Age=0; path=/'; location.reload(); };
+  document.getElementById('logout').onclick = async () => { await fetch('/api/logout', {method:'POST'}); location.reload(); };
   listenFeed();
 }
 
@@ -192,6 +192,10 @@ function renderEditor(p) {
       <label class="opt"><input type="radio" name="m" value="link" ${e.inviteMode==='link'?'checked':''}> Unique link per invitee</label>
     </div>
     <div id="pw-row" style="display:none"><label>Password</label><div class="row"><div><input id="e-password" value="${esc(e.password)}"></div><button type="button" class="mini" id="genpw" style="margin-top:10px">Generate</button></div></div>
+    <div id="code-row" style="display:none">
+      <label class="opt"><input type="checkbox" id="e-codeHeader" ${e.headerOnCodePage?'checked':''}> Show header on code page</label>
+      <label class="opt"><input type="checkbox" id="e-codeFlyer" ${e.flyerOnCodePage?'checked':''}> Show flyer on code page and in link previews</label>
+    </div>
     <div id="pc-row" style="display:none">
       <label>Passcode style</label>
       <div class="row">
@@ -232,6 +236,7 @@ function renderEditor(p) {
 
   const mRadios = () => document.querySelector('input[name=m]:checked').value;
   const syncMode = () => {
+    document.getElementById('code-row').style.display = ['password','passcode'].includes(mRadios()) ? '' : 'none';
     document.getElementById('pw-row').style.display = mRadios() === 'password' ? '' : 'none';
     document.getElementById('pc-row').style.display = mRadios() === 'passcode' ? '' : 'none';
     const needInv = mRadios() === 'link' || mRadios() === 'passcode';
@@ -307,6 +312,8 @@ function renderEditor(p) {
         endsAt: document.getElementById('e-ends').value ? new Date(document.getElementById('e-ends').value).toISOString() : '',
         description: document.getElementById('e-desc').value,
         headerImage, flyerImage,
+        headerOnCodePage: document.getElementById('e-codeHeader').checked,
+        flyerOnCodePage: document.getElementById('e-codeFlyer').checked,
         inviteMode: mRadios(),
         password: document.getElementById('e-password').value.trim(),
         maxAdditionalGuests: allowExtra ? Math.max(1, parseInt(document.getElementById('e-maxExtra').value) || 1) : 0,

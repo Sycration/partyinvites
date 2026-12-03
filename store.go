@@ -197,7 +197,9 @@ type Party struct {
 	FlyerImage          string    `json:"flyerImage,omitempty"`
 	InviteMode          string    `json:"inviteMode"` // public | password | passcode | link
 	Password            string    `json:"password,omitempty"`
-	PassStyle           string    `json:"passStyle,omitempty"` // chars | digits | words
+	HeaderOnCodePage    bool      `json:"headerOnCodePage,omitempty"`
+	FlyerOnCodePage     bool      `json:"flyerOnCodePage,omitempty"` // also enables the flyer in link previews
+	PassStyle           string    `json:"passStyle,omitempty"`       // chars | digits | words
 	PassLen             int       `json:"passLen,omitempty"`
 	MaxAdditionalGuests int       `json:"maxAdditionalGuests"`
 	CheckInEnabled      bool      `json:"checkInEnabled"`
@@ -380,6 +382,11 @@ func (s *Sessions) cookie(user string) *http.Cookie {
 		Name: "session", Value: val + "." + s.sign(val),
 		Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		MaxAge: 86400 * 7,
+	}
+}
+func (s *Sessions) expiredCookie() *http.Cookie {
+	return &http.Cookie{
+		Name: "session", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	}
 }
 func (s *Sessions) check(r *http.Request) bool {

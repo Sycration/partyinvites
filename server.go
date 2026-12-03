@@ -3,9 +3,12 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
+	"html"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -70,6 +73,7 @@ func (s *Server) routes() http.Handler {
 	})
 
 	mux.HandleFunc("/api/login", s.handleAPIPublic)
+	mux.HandleFunc("/api/logout", s.handleAPIPublic)
 	mux.HandleFunc("/api/rsvp", s.handleAPIPublic)
 	mux.HandleFunc("/api/checkin", s.handleAPIPublic)
 	mux.HandleFunc("/api/admin/", s.handleAPIAdmin)
@@ -168,7 +172,7 @@ func (s *Server) serveGuest(w http.ResponseWriter, r *http.Request, byToken bool
 		if p.InviteMode == "password" {
 			code := r.URL.Query().Get("code")
 			if code == "" || !strings.EqualFold(code, p.Password) {
-				servePage(w, "code.html")
+				s.serveCodePage(w, r, p)
 				return
 			}
 		}
@@ -183,27 +187,78 @@ func (s *Server) serveGuest(w http.ResponseWriter, r *http.Request, byToken bool
 				}
 			}
 			if !found {
-				servePage(w, "code.html")
+				s.serveCodePage(w, r, p)
 				return
 			}
 		}
 	}
 	// embed guest JSON into page so no extra auth roundtrip needed
 	view := s.guestView(p, inv, false)
-	serveGuestPage(w, p, inv, view)
+	s.serveGuestPage(w, r, p, inv, view)
 }
 
-func serveGuestPage(w http.ResponseWriter, p *Party, inv *Invitee, view map[string]any) {
+// absURL returns an absolute URL, as required by link previews. The request's own
+// address is used when no public base URL is configured.
+func (s *Server) absURL(r *http.Request, path string) string {
+	if u, err := url.Parse(s.cfg.BaseURL); err == nil && u.Host != "" && u.Hostname() != "localhost" {
+		return strings.TrimRight(s.cfg.BaseURL, "/") + path
+	}
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	host := r.Host
+	if h := r.Header.Get("X-Forwarded-Host"); h != "" {
+		host = h
+	}
+	return scheme + "://" + host + path
+}
+
+func fileURL(name string) string { return "/files/" + url.PathEscape(name) }
+
+// embedTags returns the link preview tags. Parties with a code page only have them if the flyer is enabled there.
+func (s *Server) embedTags(r *http.Request, p *Party) string {
+	hasCodePage := p.InviteMode == "password" || p.InviteMode == "passcode"
+	if p.FlyerImage == "" || (hasCodePage && !p.FlyerOnCodePage) {
+		return ""
+	}
+	return fmt.Sprintf(`<meta property="og:type" content="website">
+<meta property="og:title" content="%s">
+<meta property="og:image" content="%s">
+<meta name="twitter:card" content="summary_large_image">`,
+		html.EscapeString(p.Title), html.EscapeString(s.absURL(r, fileURL(p.FlyerImage))))
+}
+
+func (s *Server) serveCodePage(w http.ResponseWriter, r *http.Request, p *Party) {
+	b, _ := staticFS.ReadFile("static/code.html")
+	img := func(show bool, name, alt string) string {
+		if !show || name == "" {
+			return ""
+		}
+		return fmt.Sprintf(`<img src="%s" alt="%s">`, html.EscapeString(fileURL(name)), alt)
+	}
+	page := strings.NewReplacer(
+		"<!--EMBED-->", s.embedTags(r, p),
+		"<!--HEADER-->", img(p.HeaderOnCodePage, p.HeaderImage, ""),
+		"<!--FLYER-->", img(p.FlyerOnCodePage, p.FlyerImage, "Flyer"),
+	).Replace(string(b))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write([]byte(page))
+}
+
+func (s *Server) serveGuestPage(w http.ResponseWriter, r *http.Request, p *Party, inv *Invitee, view map[string]any) {
 	// same template as guest page, data injected
 	b, _ := staticFS.ReadFile("static/guest.html")
-	html := string(b)
 	data, _ := json.Marshal(view)
-	html = strings.Replace(html, "__PARTY_DATA__", string(data), 1)
 	token := ""
 	if inv != nil {
 		token = inv.Token
 	}
-	html = strings.Replace(html, "__PARTY_TOKEN__", token, 1)
+	page := strings.NewReplacer(
+		"<!--EMBED-->", s.embedTags(r, p),
+		"__PARTY_DATA__", string(data),
+		"__PARTY_TOKEN__", token,
+	).Replace(string(b))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(html))
+	w.Write([]byte(page))
 }
