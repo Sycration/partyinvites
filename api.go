@@ -440,15 +440,27 @@ func (s *Server) apiCheckIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.invitee == nil {
-		// shared-link guest: upsert
+		// shared-link guest: upsert by name
+		var body struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			jsonErr(w, 400, err.Error())
+			return
+		}
+		name := strings.TrimSpace(body.Name)
+		if name == "" {
+			jsonErr(w, 400, "Please enter your name.")
+			return
+		}
 		for i := range g.party.Invitees {
-			if !g.party.Invitees[i].RSVP.Coming {
+			if strings.EqualFold(g.party.Invitees[i].Name, name) {
 				g.invitee = &g.party.Invitees[i]
 				break
 			}
 		}
 		if g.invitee == nil {
-			g.party.Invitees = append(g.party.Invitees, Invitee{ID: randID(8), Token: randID(10), Name: "Guest"})
+			g.party.Invitees = append(g.party.Invitees, Invitee{ID: randID(8), Token: randID(10), Name: name})
 			g.invitee = &g.party.Invitees[len(g.party.Invitees)-1]
 		}
 	}

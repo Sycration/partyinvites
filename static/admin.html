@@ -114,8 +114,10 @@ function renderDash() {
   listenFeed();
 }
 
+let es;
 function listenFeed() {
-  const es = new EventSource('/api/checkins');
+  if (es && es.readyState !== EventSource.CLOSED) return; // the dashboard is rendered again after each save
+  es = new EventSource('/api/checkins');
   es.onmessage = e => {
     const feed = document.getElementById('feed');
     if (!feed) return;

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -41,6 +42,10 @@ func (h *Hub) broadcast(name string) {
 }
 
 func (s *Server) apiCheckInStream(w http.ResponseWriter, r *http.Request) {
+	if !s.sessions.check(r) {
+		jsonErr(w, 401, "unauthorized")
+		return
+	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		jsonErr(w, 500, "streaming unsupported")
@@ -58,7 +63,8 @@ func (s *Server) apiCheckInStream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case name := <-ch:
-			fmt.Fprintf(w, "data: %s\n\n", name)
+			// a line break in a name would end the event early
+			fmt.Fprintf(w, "data: %s\n\n", strings.Join(strings.Fields(name), " "))
 			fl.Flush()
 		}
 	}
