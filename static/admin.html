@@ -96,7 +96,10 @@ function renderDash() {
     if (location.hash === '#edit-' + p.id) setTimeout(() => renderEditor(p), 0);
   }
   document.getElementById('new').onclick = () => renderEditor(null);
-  list.querySelectorAll('.edit').forEach(b => b.onclick = () => renderEditor(parties.find(p => p.id === b.dataset.id)));
+  list.querySelectorAll('.edit').forEach(b => b.onclick = async () => {
+    const r = await api('parties/' + b.dataset.id);
+    renderEditor(r.ok ? r.data : parties.find(p => p.id === b.dataset.id));
+  });
   if (location.hash === '#new') setTimeout(() => renderEditor(null), 0);
   list.querySelectorAll('.del').forEach(b => b.onclick = async () => {
     if (!confirm('Delete this party?')) return;
@@ -156,7 +159,16 @@ function renderEditor(p) {
     const d = new Date(iso);
     return new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0,16);
   };
+  const rsvps = (e.invitees || []).filter(i => i.rsvp)
+    .sort((a, b) => b.rsvp.coming - a.rsvp.coming || a.rsvp.name.localeCompare(b.rsvp.name));
+  const headcount = rsvps.reduce((n, i) => n + (i.rsvp.coming ? 1 + i.rsvp.guests : 0), 0);
+  const rsvpRow = ({name, rsvp: r}) => `<tr>
+    <td>${esc(r.name)}${name.toLowerCase() !== r.name.toLowerCase() ? ` <span style="color:#a9a3c9">(${esc(name)})</span>` : ''}</td>
+    <td>${r.coming ? 'Coming' + (r.guests > 0 ? ' +' + r.guests : '') : "Can't make it"}</td>
+    <td style="color:#a9a3c9">${esc(new Date(r.updatedAt).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}))}</td></tr>`;
   app.innerHTML = `<h1>${isNew ? 'New party' : 'Edit: ' + esc(p.title)}</h1>
+  ${isNew ? '' : `<h2>RSVPs${rsvps.length ? ` · ${headcount} coming` : ''}</h2>
+  <div class="card" id="rsvps">${rsvps.length ? `<table>${rsvps.map(rsvpRow).join('')}</table>` : '<span style="color:#888">No RSVPs yet.</span>'}</div>`}
   <div class="card">
     <label>Title</label><input id="e-title" value="${esc(e.title)}">
     <div class="row">
