@@ -90,7 +90,7 @@ function render() {
     <div style="margin-top:12px"><input id="name" placeholder="Your name" value="${esc(state.name)}" style="width:100%"></div>`;
   if (DATA.maxAdditionalGuests > 0)
     html += `<div style="margin-top:12px"><label>Additional guests: <input id="guests" type="number" min="0" max="${DATA.maxAdditionalGuests}" value="${state.guests}" style="width:80px"></label></div>`;
-  html += `<button id="rsvpBtn" style="margin-top:12px">Save RSVP</button><div class="msg" id="rsvpMsg"></div></div>`;
+  html += `<div class="msg" id="rsvpMsg"></div></div>`;
 
   if (DATA.checkInEnabled && isPartyDay())
     html += `<h2>Check in</h2><button id="here">I'm here</button><div class="msg" id="ciMsg" style="text-align:center"></div>`;
@@ -110,17 +110,20 @@ function render() {
 }
 
 function wire() {
-  document.getElementById('rsvpBtn').onclick = async () => {
+  const submitRsvp = async () => {
     state.coming = document.querySelector('input[name=coming]:checked').value === 'yes';
     state.name = document.getElementById('name').value.trim();
     const g = document.getElementById('guests');
     if (g) state.guests = Math.max(0, Math.min(DATA.maxAdditionalGuests, parseInt(g.value) || 0));
-    if (!state.name) { document.getElementById('rsvpMsg').textContent = 'Please enter your name.'; return; }
+    if (!state.name) { document.getElementById('rsvpMsg').textContent = state.coming || document.getElementById('name').value ? 'Please enter your name.' : ''; return; }
     const r = await fetch('/api/rsvp?' + apiQS(), {method:'POST', headers:{'Content-Type':'application/json', ...apiHeaders},
       body: JSON.stringify(state)});
     document.getElementById('rsvpMsg').textContent = r.ok ? 'Saved!' : 'Something went wrong.';
-    if (r.ok) { DATA.rsvp = {...state}; setTimeout(()=>{ try { location.reload(); } catch(e){} }, 600); }
+    if (r.ok) DATA.rsvp = {...state};
   };
+  const nameEl = document.getElementById('name');
+  nameEl.addEventListener('keydown', e => { if (e.key === 'Enter') nameEl.blur(); });
+  document.querySelectorAll('input[name=coming], #name, #guests').forEach(el => el.addEventListener('change', submitRsvp));
   const here = document.getElementById('here');
   if (here) here.onclick = async () => {
     const r = await fetch('/api/checkin?' + apiQS(), {method:'POST', headers:{'Content-Type':'application/json', ...apiHeaders},
